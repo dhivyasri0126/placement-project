@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextStore';
 import { apiClient } from '../api/client';
 import { registerSchema, type RegisterFormValues } from '../validations';
 import { FormField, Input, Select } from '../components/ui/FormField';

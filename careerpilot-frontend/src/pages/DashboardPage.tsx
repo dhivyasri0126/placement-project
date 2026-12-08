@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextStore';
 import { apiClient } from '../api/client';
 import { ResumeUpload } from '../components/ResumeUpload';
 import { Target, FileText, CheckCircle2, ArrowRight, BookOpen, Sparkles } from 'lucide-react';

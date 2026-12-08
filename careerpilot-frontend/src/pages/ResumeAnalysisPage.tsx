@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/authContextStore';
 import { apiClient } from '../api/client';
 import { ResumeUpload } from '../components/ResumeUpload';
 import {
