@@ -124,7 +124,7 @@ export const Navbar: React.FC = () => {
             </Link>
           )}
 
-          {isAuthenticated && (
+          {isAuthenticated && user?.role === 'STUDENT' && (
             <>
               <Link
                 to="/dashboard"
@@ -416,7 +416,7 @@ export const Navbar: React.FC = () => {
                 </Link>
               )}
 
-              {isAuthenticated && (
+              {isAuthenticated && user?.role === 'STUDENT' && (
                 <>
                   <Link
                     to="/dashboard"

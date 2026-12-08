@@ -10,6 +10,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { LandingPage } from './pages/LandingPage';
 import { ResumeAnalysisPage } from './pages/ResumeAnalysisPage';
+import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import './App.css';
 
 function App() {
@@ -25,9 +26,10 @@ function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/design-system" element={<DesignSystemPage />} />
+              <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
-              {/* Protected Routes */}
-              <Route element={<ProtectedRoute />}>
+              {/* Student Protected Routes */}
+              <Route element={<ProtectedRoute allowedRoles={['STUDENT']} />}>
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/resume-analysis" element={<ResumeAnalysisPage />} />
