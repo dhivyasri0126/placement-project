@@ -6,6 +6,7 @@ import com.careerpilot.auth.dto.RefreshTokenRequest;
 import com.careerpilot.auth.dto.RegisterRequest;
 import com.careerpilot.auth.security.JwtTokenProvider;
 import com.careerpilot.auth.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,6 +16,8 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.URI;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -33,6 +36,9 @@ public class AuthController {
 
     @Value("${jwt.cookie.same-site:Lax}")
     private String cookieSameSite;
+
+    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}")
+    private List<String> allowedOrigins;
 
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
@@ -64,8 +70,11 @@ public class AuthController {
 
     @PostMapping("/refresh")
     public ResponseEntity<AuthResponse> refresh(
+            HttpServletRequest request,
             @CookieValue(name = REFRESH_TOKEN_COOKIE_NAME, required = false) String refreshTokenFromCookie,
             @RequestBody(required = false) RefreshTokenRequest requestBody) {
+
+        validateAllowedOriginIfPresent(request);
 
         String tokenToValidate = (refreshTokenFromCookie != null && !refreshTokenFromCookie.isBlank())
                 ? refreshTokenFromCookie
@@ -99,11 +108,45 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Map<String, String>> logout() {
+    public ResponseEntity<Map<String, String>> logout(
+            HttpServletRequest request,
+            @CookieValue(name = REFRESH_TOKEN_COOKIE_NAME, required = false) String refreshTokenFromCookie) {
+        validateAllowedOriginIfPresent(request);
+        if (refreshTokenFromCookie != null && !refreshTokenFromCookie.isBlank()) {
+            authService.logout(refreshTokenFromCookie);
+        }
         ResponseCookie cleanCookie = buildCleanRefreshTokenCookie();
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cleanCookie.toString())
                 .body(Map.of("message", "Logged out successfully"));
+    }
+
+    private void validateAllowedOriginIfPresent(HttpServletRequest request) {
+        String origin = request.getHeader(HttpHeaders.ORIGIN);
+        if (origin != null && !origin.isBlank() && !isAllowedOrigin(origin)) {
+            throw new SecurityException("Disallowed Origin for cookie session operation");
+        }
+        if ((origin == null || origin.isBlank())) {
+            String referer = request.getHeader(HttpHeaders.REFERER);
+            if (referer != null && !referer.isBlank()) {
+                try {
+                    URI uri = URI.create(referer);
+                    String refererOrigin = uri.getScheme() + "://" + uri.getAuthority();
+                    if (!isAllowedOrigin(refererOrigin)) {
+                        throw new SecurityException("Disallowed Referer for cookie session operation");
+                    }
+                } catch (IllegalArgumentException ex) {
+                    throw new SecurityException("Invalid Referer header");
+                }
+            }
+        }
+    }
+
+    private boolean isAllowedOrigin(String origin) {
+        if (allowedOrigins == null || allowedOrigins.isEmpty()) {
+            return List.of("http://localhost:5173", "http://localhost:3000").contains(origin);
+        }
+        return allowedOrigins.contains(origin);
     }
 
     private ResponseCookie buildRefreshTokenCookie(String token, long maxAgeSeconds) {
