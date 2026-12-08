@@ -8,7 +8,7 @@ Living register for all items that affect SDD execution. Update immediately when
 
 | Blocker ID | Category | Description | Why Blocked | Affected Tasks | Owner / Resolution | Impact if Unresolved |
 |---|---|---|---|---|---|---|
-| **BLK-001** | Technical / Test Env | `CareerpilotBackendApplicationTests.contextLoads` fails on `./mvnw test` | `src/test/resources/application.properties` is 0 bytes; falls back to Postgres/H2 mismatch | `BASE-001` → all backend phases | Engineer: configure test DB (`BASE-001`) | Maven test build always fails |
+| **BLK-001** | Technical / Test Env | ~~`CareerpilotBackendApplicationTests.contextLoads` fails on `./mvnw test`~~ | **RESOLVED (`BASE-001`):** Testcontainers PostgreSQL 16 configured; 11/11 tests pass | — | Done | — |
 | **BLK-002** | Security Bug | `AuthController.register` allows caller to pass any `role` (`STAFF`, `SUPER_ADMIN`) | Public registration privilege escalation risk | `AUTH-001`, `STF-001`, `ADM-001` | Engineer: force `STUDENT` on public `/register` | Any user can self-register as `SUPER_ADMIN` |
 | **BLK-003** | Architectural / Config | Primary/fallback AI provider & API key not selected/configured | `08-ai-spec.md` vs `MASTER_PROMPT.md` (`OpenAI/Gemini` vs `OpenRouter/Groq`) | `AI-001`, `AI-RES-001`, `GAP-001`, `LRN-001`, `INT-001` | User/Lead: resolve `DEC-002` + set key in `.env` | AI features cannot run live |
 | **BLK-004** | Technical / Contract | Global `@RestControllerAdvice` (`ProblemDetails`) missing | Controllers throw raw `IllegalArgumentException` / `SecurityException` → 500 | `FOUND-001`, all API tasks | Engineer: implement `GlobalExceptionHandler` | Frontend receives 500s instead of 400/403/404 |
@@ -52,7 +52,7 @@ Living register for all items that affect SDD execution. Update immediately when
 
 | ID | Priority | Item | Location | Fix Task |
 |---|---|---|---|---|
-| `TD-001` | P0 | Empty test `application.properties` breaks `contextLoads` | `careerpilot-backend/src/test/resources/application.properties` | `BASE-001` |
+| `TD-001` | P0 | ~~Empty test `application.properties` breaks `contextLoads`~~ | **RESOLVED (`BASE-001`)** | `BASE-001` |
 | `TD-002` | P0 | Public `/register` allows self-assigning `STAFF`/`SUPER_ADMIN` role | `AuthService.java`, `RegisterRequest.java` | `AUTH-001` |
 | `TD-003` | P0 | Hardcoded fallback `JWT_SECRET` in `application.properties` | `careerpilot-backend/src/main/resources/application.properties` | `OPS-001` |
 | `TD-004` | P0 | Missing `@RestControllerAdvice` (`ProblemDetails`) handler | `com.careerpilot.shared.exception` | `FOUND-001` |

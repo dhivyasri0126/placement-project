@@ -6,15 +6,15 @@
 
 ## 1. Project Status Snapshot
 
-- **Overall Completion:** **0% `[VERIFIED]`** (`0 / 38` tasks `[VERIFIED]` or `[TESTED]`; `11 / 38` `[PARTIAL]`; `1 / 38` `[NEEDS_VERIFICATION]`; `26 / 38` `[NOT_STARTED]`)
+- **Overall Completion:** **5% `[VERIFIED]`** (`2 / 38` tasks `[VERIFIED]`; `10 / 38` `[PARTIAL]`; `26 / 38` `[NOT_STARTED]`)
 - **Phases Complete:** `0 / 18` (`P0`–`P17`)
 - **Phases In Progress:** `6` (`P0`, `P2`, `P3`, `P4`, `P5`, `P6`)
 - **Phases Remaining:** `12` (`P1`, `P7`–`P17`)
-- **P0 Tasks Remaining:** `18` (`0` complete)
+- **P0 Tasks Remaining:** `16` (`2` complete)
 - **P1 Tasks Remaining:** `20` (`0` complete)
-- **Active Blockers:** `4` (`BLK-001`..`BLK-004` — see [DECISIONS_AND_BLOCKERS.md](./DECISIONS_AND_BLOCKERS.md))
+- **Active Blockers:** `3` (`BLK-002`..`BLK-004` — see [DECISIONS_AND_BLOCKERS.md](./DECISIONS_AND_BLOCKERS.md))
 - **Open Decisions:** `12` (`DEC-001`..`DEC-012` — see [DECISIONS_AND_BLOCKERS.md](./DECISIONS_AND_BLOCKERS.md))
-- **Next Task:** **`BASE-001`** (see [EXECUTION_QUEUE.md](./EXECUTION_QUEUE.md))
+- **Next Task:** **`BASE-002`** (see [EXECUTION_QUEUE.md](./EXECUTION_QUEUE.md))
 
 ---
 
@@ -47,13 +47,13 @@
 
 | Phase | ID | Task | Description | Status | Priority | Dependencies | Files / Modules | Acceptance Criteria | Validation | Blocker / Decision | Est. |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| **P0** | `BASE-001` | Fix backend test DB config | Populate test `application.properties` (H2 PostgreSQL-mode or Testcontainers Postgres) so `contextLoads` passes | `[PARTIAL]` | P0 | — | `careerpilot-backend/src/test/resources/application.properties`, `pom.xml` | `./mvnw test` passes all tests including `CareerpilotBackendApplicationTests` | `cd careerpilot-backend && ./mvnw test` | `BLK-001` | 1h |
+| **P0** | `BASE-001` | Fix backend test DB config | Configured Testcontainers PostgreSQL 16 + `src/test/resources/application.properties` | `[VERIFIED]` | P0 | — | `TestcontainersConfiguration.java`, `src/test/resources/application.properties`, `pom.xml` | `./mvnw test` passes all tests including `CareerpilotBackendApplicationTests` | `cd careerpilot-backend && ./mvnw test` (11/11 passed) | — | 1h |
 | **P0** | `BASE-002` | Fix frontend `oxlint` warnings | Resolve 5 `react/*` warnings in `AuthContext.tsx` | `[PARTIAL]` | P1 | — | `careerpilot-frontend/src/context/AuthContext.tsx` | `pnpm run lint` reports 0 errors and 0 warnings | `cd careerpilot-frontend && pnpm run lint` | — | 0.5h |
 | **P0** | `BASE-003` | Setup frontend test runner | Install & configure Vitest + React Testing Library + smoke test | `[NOT_STARTED]` | P1 | — | `careerpilot-frontend/package.json`, `vite.config.ts` | `pnpm test` runs and passes | `cd careerpilot-frontend && pnpm test` | — | 1h |
 | **P1** | `FOUND-001` | Implement global `ProblemDetails` handler | Create `shared/exception/GlobalExceptionHandler` (`@RestControllerAdvice`) returning RFC 9457 `ProblemDetails` | `[NOT_STARTED]` | P0 | `BASE-001` | `com.careerpilot.shared.exception` | 400, 401, 403, 404, 409, 500 return structured `ProblemDetails` without stack traces | MockMvc tests | `BLK-004` | 2h |
 | **P1** | `FOUND-002` | Custom Security 401/403 handlers | Add `AuthenticationEntryPoint` and `AccessDeniedHandler` returning `ProblemDetails` | `[NOT_STARTED]` | P0 | `FOUND-001` | `SecurityConfig.java`, `com.careerpilot.shared.security` | Unauthenticated returns 401 JSON; unauthorized role returns 403 JSON | `@SpringBootTest` security tests | — | 1.5h |
 | **P1** | `FOUND-003` | Implement `AuditLog` entity & service | Map `V1` `audit_logs` table to JPA entity/repo and `AuditService` | `[NOT_STARTED]` | P1 | `BASE-001` | `com.careerpilot.shared.audit` | Security/admin actions persist actor, action, resource, IP, timestamp | Unit + DB integration test | — | 2h |
-| **P2** | `DB-001` | Verify `V1`–`V3` on live Postgres | Run `docker compose up -d` and `./mvnw spring-boot:run` to verify Flyway `V1`–`V3` + `ddl-auto=validate` | `[NEEDS_VERIFICATION]` | P0 | `BASE-001` | `V1`–`V3` SQL, `docker-compose.yml` | App starts cleanly with `ddl-auto=validate` against Postgres 16 | Startup + Flyway info log | — | 0.5h |
+| **P2** | `DB-001` | Verify `V1`–`V3` on live Postgres | Verified Flyway `V1`–`V3` + `ddl-auto=validate` on PostgreSQL 16.15 via Testcontainers | `[VERIFIED]` | P0 | `BASE-001` | `V1`–`V3` SQL, `TestcontainersConfiguration.java` | App starts cleanly with `ddl-auto=validate` against Postgres 16 | `./mvnw test` (Flyway 3 migrations + Hibernate validate passed) | — | 0.5h |
 | **P2** | `DB-002` | Seed `role_permissions` & sample roles/skills | Create `V4__seed_permissions_and_roles.sql` mapping 15 permissions and seeding sample `company_roles` & requirements | `[NOT_STARTED]` | P0 | `DB-001` | `db/migration/V4__*.sql` | `role_permissions` populated; seeded companies have roles & skill requirements | Flyway migration test | — | 1.5h |
 | **P2** | `DB-003` | Add `refresh_sessions` & `password_reset_tokens` | Create `V5__auth_sessions_and_reset.sql` per [05-data-model.md](../docs/05-data-model.md) §11 | `[NOT_STARTED]` | P0 | `DB-001` | `db/migration/V5__*.sql` | Tables, FKs, indexes created cleanly; `ddl-auto=validate` passes | Flyway migration test | — | 1h |
 | **P3** | `AUTH-001` | Lock `register` to `STUDENT` role | Force `STUDENT` on public `/register`; normalize email consistently before `existsByEmail` and `authenticate` | `[PARTIAL]` | P0 | `FOUND-001`, `DB-002` | `AuthService.java`, `RegisterRequest.java` | Public `/register` always assigns `STUDENT`; mixed-case email works | Unit + integration test | `BLK-002` | 1.5h |
