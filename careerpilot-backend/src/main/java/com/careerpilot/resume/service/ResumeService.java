@@ -5,33 +5,42 @@ import com.careerpilot.auth.repository.UserRepository;
 import com.careerpilot.resume.dto.ResumeDto;
 import com.careerpilot.resume.entity.Resume;
 import com.careerpilot.resume.repository.ResumeRepository;
+import com.careerpilot.shared.exception.ResourceNotFoundException;
 import com.careerpilot.student.entity.Student;
 import com.careerpilot.student.repository.StudentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.net.MalformedURLException;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.List;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ResumeService {
 
+    private static final long MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024;
+    private static final byte[] PDF_MAGIC_BYTES = new byte[]{'%', 'P', 'D', 'F', '-'};
+
     private final ResumeRepository resumeRepository;
     private final StudentRepository studentRepository;
     private final UserRepository userRepository;
-    private final FileStorageService fileStorageService;
+    private final ObjectStoragePort objectStoragePort;
     private final PdfTextExtractorService pdfTextExtractorService;
+
+    public record ResumeDownload(Resource resource, String originalFilename) {}
 
     @Transactional
     public ResumeDto uploadResume(Long userId, MultipartFile file) {
-        if (file.isEmpty()) {
+        if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("Uploaded file is empty");
         }
 
@@ -40,20 +49,21 @@ public class ResumeService {
             throw new IllegalArgumentException("Only PDF resume files are accepted. Provided type: " + contentType);
         }
 
-        if (file.getSize() > 5 * 1024 * 1024) {
+        if (file.getSize() > MAX_FILE_SIZE_BYTES) {
             throw new IllegalArgumentException("Resume file size exceeds maximum limit of 5MB");
         }
 
+        validatePdfMagicBytes(file);
+        String checksum = computeSha256(file);
+
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
 
         Student student = studentRepository.findByUserId(userId)
                 .orElseGet(() -> studentRepository.save(Student.builder().user(user).build()));
 
-        // 1. Store File locally
-        String objectKey = fileStorageService.storeFile(file);
+        String objectKey = objectStoragePort.storeFile(file);
 
-        // 2. Extract Plain Text
         String extractedText = "";
         String extractedStatus = "COMPLETED";
         try {
@@ -63,13 +73,15 @@ public class ResumeService {
             extractedStatus = "FAILED";
         }
 
-        // 3. Save Resume Entity
+        String safeFilename = sanitizeFilename(file.getOriginalFilename());
+
         Resume resume = Resume.builder()
                 .student(student)
                 .objectKey(objectKey)
-                .originalFilename(file.getOriginalFilename() != null ? file.getOriginalFilename() : "resume.pdf")
+                .originalFilename(safeFilename)
                 .contentType(contentType)
                 .fileSizeBytes(file.getSize())
+                .checksum(checksum)
                 .extractedText(extractedText)
                 .extractedTextStatus(extractedStatus)
                 .analysisStatus("NOT_ANALYZED")
@@ -80,36 +92,93 @@ public class ResumeService {
     }
 
     @Transactional(readOnly = true)
+    public List<ResumeDto> getAllResumes(Long userId) {
+        Student student = studentRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found for user: " + userId));
+
+        return resumeRepository.findByStudentIdOrderByCreatedAtDesc(student.getId())
+                .stream()
+                .map(this::mapToDto)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public ResumeDto getLatestResume(Long userId) {
         Student student = studentRepository.findByUserId(userId)
-                .orElseThrow(() -> new IllegalArgumentException("Student profile not found for user: " + userId));
+                .orElseThrow(() -> new ResourceNotFoundException("Student profile not found for user: " + userId));
 
         Resume resume = resumeRepository.findFirstByStudentIdOrderByCreatedAtDesc(student.getId())
-                .orElseThrow(() -> new IllegalArgumentException("No uploaded resume found for student"));
+                .orElseThrow(() -> new ResourceNotFoundException("No uploaded resume found for student"));
 
         return mapToDto(resume);
     }
 
     @Transactional(readOnly = true)
     public Resource loadResumeAsResource(Long userId, Long resumeId) {
+        return loadResumeForDownload(userId, resumeId).resource();
+    }
+
+    @Transactional(readOnly = true)
+    public ResumeDownload loadResumeForDownload(Long userId, Long resumeId) {
+        Resume resume = findOwnedResume(userId, resumeId);
+        Resource resource = objectStoragePort.loadAsResource(resume.getObjectKey());
+        return new ResumeDownload(resource, resume.getOriginalFilename());
+    }
+
+    @Transactional
+    public void deleteResume(Long userId, Long resumeId) {
+        Resume resume = findOwnedResume(userId, resumeId);
+        String objectKey = resume.getObjectKey();
+        resumeRepository.delete(resume);
+        objectStoragePort.deleteFile(objectKey);
+    }
+
+    private Resume findOwnedResume(Long userId, Long resumeId) {
         Resume resume = resumeRepository.findById(resumeId)
-                .orElseThrow(() -> new IllegalArgumentException("Resume not found with id: " + resumeId));
+                .orElseThrow(() -> new ResourceNotFoundException("Resume not found with id: " + resumeId));
 
         if (!resume.getStudent().getUser().getId().equals(userId)) {
             throw new SecurityException("Unauthorized access to resume file");
         }
+        return resume;
+    }
 
-        Path path = fileStorageService.loadFileAsPath(resume.getObjectKey());
-        try {
-            Resource resource = new UrlResource(path.toUri());
-            if (resource.exists() || resource.isReadable()) {
-                return resource;
-            } else {
-                throw new IllegalArgumentException("Could not read file: " + resume.getOriginalFilename());
+    private void validatePdfMagicBytes(MultipartFile file) {
+        try (InputStream is = file.getInputStream()) {
+            byte[] header = new byte[PDF_MAGIC_BYTES.length];
+            int read = is.read(header);
+            if (read < PDF_MAGIC_BYTES.length) {
+                throw new IllegalArgumentException("Uploaded file is not a valid PDF");
             }
-        } catch (MalformedURLException e) {
-            throw new IllegalArgumentException("Error reading file: " + resume.getOriginalFilename(), e);
+            for (int i = 0; i < PDF_MAGIC_BYTES.length; i++) {
+                if (header[i] != PDF_MAGIC_BYTES[i]) {
+                    throw new IllegalArgumentException("Uploaded file is not a valid PDF (invalid header)");
+                }
+            }
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Could not read uploaded file", e);
         }
+    }
+
+    private String computeSha256(MultipartFile file) {
+        try (InputStream is = file.getInputStream()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192];
+            int bytesRead;
+            while ((bytesRead = is.read(buffer)) != -1) {
+                digest.update(buffer, 0, bytesRead);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException | IOException e) {
+            throw new IllegalStateException("Failed to compute file checksum", e);
+        }
+    }
+
+    private String sanitizeFilename(String originalFilename) {
+        if (originalFilename == null || originalFilename.isBlank()) {
+            return "resume.pdf";
+        }
+        return originalFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
     }
 
     private ResumeDto mapToDto(Resume resume) {

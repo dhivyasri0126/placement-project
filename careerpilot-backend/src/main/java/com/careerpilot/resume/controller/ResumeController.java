@@ -4,15 +4,19 @@ import com.careerpilot.auth.entity.User;
 import com.careerpilot.auth.repository.UserRepository;
 import com.careerpilot.resume.dto.ResumeDto;
 import com.careerpilot.resume.service.ResumeService;
+import com.careerpilot.shared.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/resumes")
@@ -23,6 +27,7 @@ public class ResumeController {
     private final UserRepository userRepository;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('STUDENT')")
     public ResponseEntity<ResumeDto> uploadResume(
             Authentication authentication,
             @RequestParam("file") MultipartFile file) {
@@ -31,27 +36,46 @@ public class ResumeController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    @GetMapping
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<List<ResumeDto>> getAllResumes(Authentication authentication) {
+        User user = getUserFromAuth(authentication);
+        return ResponseEntity.ok(resumeService.getAllResumes(user.getId()));
+    }
+
     @GetMapping("/latest")
+    @PreAuthorize("hasRole('STUDENT')")
     public ResponseEntity<ResumeDto> getLatestResume(Authentication authentication) {
         User user = getUserFromAuth(authentication);
         return ResponseEntity.ok(resumeService.getLatestResume(user.getId()));
     }
 
     @GetMapping("/{id}/download")
+    @PreAuthorize("hasRole('STUDENT')")
     public ResponseEntity<Resource> downloadResume(
             Authentication authentication,
             @PathVariable Long id) {
         User user = getUserFromAuth(authentication);
-        Resource resource = resumeService.loadResumeAsResource(user.getId(), id);
+        ResumeService.ResumeDownload download = resumeService.loadResumeForDownload(user.getId(), id);
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + resource.getFilename() + "\"")
-                .body(resource);
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + download.originalFilename() + "\"")
+                .body(download.resource());
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<Void> deleteResume(
+            Authentication authentication,
+            @PathVariable Long id) {
+        User user = getUserFromAuth(authentication);
+        resumeService.deleteResume(user.getId(), id);
+        return ResponseEntity.noContent().build();
     }
 
     private User getUserFromAuth(Authentication authentication) {
         return userRepository.findByEmail(authentication.getName())
-                .orElseThrow(() -> new IllegalArgumentException("Authenticated user not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
     }
 }

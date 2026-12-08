@@ -2,11 +2,14 @@ package com.careerpilot.resume.service;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.MalformedURLException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,7 +18,7 @@ import java.util.UUID;
 
 @Slf4j
 @Service
-public class FileStorageService {
+public class FileStorageService implements ObjectStoragePort {
 
     private final Path uploadLocation;
 
@@ -29,6 +32,7 @@ public class FileStorageService {
         }
     }
 
+    @Override
     public String storeFile(MultipartFile file) {
         if (file.isEmpty()) {
             throw new IllegalArgumentException("Cannot store empty file.");
@@ -40,8 +44,8 @@ public class FileStorageService {
             extension = originalFilename.substring(originalFilename.lastIndexOf("."));
         }
 
-        String objectKey = UUID.randomUUID().toString() + extension;
-        Path targetPath = this.uploadLocation.resolve(objectKey);
+        String objectKey = UUID.randomUUID() + extension;
+        Path targetPath = resolveSafePath(objectKey);
 
         try (InputStream inputStream = file.getInputStream()) {
             Files.copy(inputStream, targetPath, StandardCopyOption.REPLACE_EXISTING);
@@ -52,7 +56,39 @@ public class FileStorageService {
         }
     }
 
+    @Override
+    public Resource loadAsResource(String objectKey) {
+        Path path = resolveSafePath(objectKey);
+        try {
+            Resource resource = new UrlResource(path.toUri());
+            if (resource.exists() && resource.isReadable()) {
+                return resource;
+            }
+            throw new IllegalArgumentException("Could not read stored file: " + objectKey);
+        } catch (MalformedURLException e) {
+            throw new IllegalArgumentException("Invalid file path for objectKey: " + objectKey, e);
+        }
+    }
+
+    @Override
+    public void deleteFile(String objectKey) {
+        Path path = resolveSafePath(objectKey);
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException e) {
+            log.warn("Could not delete file {}: {}", objectKey, e.getMessage());
+        }
+    }
+
     public Path loadFileAsPath(String objectKey) {
-        return this.uploadLocation.resolve(objectKey).normalize();
+        return resolveSafePath(objectKey);
+    }
+
+    private Path resolveSafePath(String objectKey) {
+        Path resolved = this.uploadLocation.resolve(objectKey).normalize();
+        if (!resolved.startsWith(this.uploadLocation)) {
+            throw new SecurityException("Invalid storage key path traversal attempt");
+        }
+        return resolved;
     }
 }
