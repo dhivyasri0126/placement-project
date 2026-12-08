@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../api/client';
 import { ResumeUpload } from '../components/ResumeUpload';
@@ -44,7 +44,18 @@ export const ResumeAnalysisPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'extracted' | 'skills' | 'suggestions' | 'roles'>('extracted');
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const uploadDialogRef = useRef<HTMLDialogElement>(null);
   const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    const dialog = uploadDialogRef.current;
+    if (!dialog) return;
+    if (showUploadModal && !dialog.open) {
+      dialog.showModal();
+    } else if (!showUploadModal && dialog.open) {
+      dialog.close();
+    }
+  }, [showUploadModal]);
 
   const fetchResumeData = async () => {
     setLoading(true);
@@ -306,60 +317,45 @@ export const ResumeAnalysisPage: React.FC = () => {
       </div>
 
       {/* Re-upload Modal */}
-      {showUploadModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="upload-modal-title"
+      <dialog
+        ref={uploadDialogRef}
+        className="cp-modal-dialog"
+        aria-labelledby="upload-modal-title"
+        onClose={() => setShowUploadModal(false)}
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <button
+          type="button"
+          onClick={() => setShowUploadModal(false)}
+          aria-label="Close modal"
+          autoFocus
           style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.5)',
-            backdropFilter: 'blur(4px)',
+            position: 'absolute',
+            top: '1rem',
+            right: '1rem',
+            background: 'transparent',
+            border: 'none',
+            cursor: 'pointer',
+            color: 'var(--color-neutral-400, #A1A1AA)',
+            minWidth: '44px',
+            minHeight: '44px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 100,
-            padding: '1rem',
           }}
-          onClick={() => setShowUploadModal(false)}
         >
-          <div
-            className="cp-modal-dialog"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setShowUploadModal(false)}
-              aria-label="Close modal"
-              style={{
-                position: 'absolute',
-                top: '1rem',
-                right: '1rem',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                color: 'var(--color-neutral-400, #A1A1AA)',
-                minWidth: '44px',
-                minHeight: '44px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <X size={20} />
-            </button>
-            <h2 id="upload-modal-title" style={{ fontSize: '1.25rem', fontWeight: 600, margin: '0 0 1rem 0' }}>
-              Upload New PDF Resume
-            </h2>
-            <ResumeUpload
-              onUploadSuccess={() => {
-                setShowUploadModal(false);
-                fetchResumeData();
-              }}
-            />
-          </div>
-        </div>
-      )}
+          <X size={20} />
+        </button>
+        <h2 id="upload-modal-title" style={{ fontSize: '1.25rem', fontWeight: 600, margin: '0 0 1rem 0' }}>
+          Upload New PDF Resume
+        </h2>
+        <ResumeUpload
+          onUploadSuccess={() => {
+            setShowUploadModal(false);
+            fetchResumeData();
+          }}
+        />
+      </dialog>
 
       {loading && (
         <div

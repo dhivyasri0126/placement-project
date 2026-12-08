@@ -22,7 +22,7 @@ export const LandingPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: 'var(--surface-app-bg, #F8FAFC)', color: 'var(--color-neutral-900, #18181B)' }}>
+    <div style={{ minHeight: '100dvh', backgroundColor: 'var(--surface-app-bg, #F8FAFC)', color: 'var(--color-neutral-900, #18181B)' }}>
       {/* Hero Section */}
       <section
         style={{

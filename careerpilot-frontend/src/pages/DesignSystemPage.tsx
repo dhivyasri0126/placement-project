@@ -60,7 +60,7 @@ export const DesignSystemPage: React.FC = () => {
   ];
 
   return (
-    <div style={{ backgroundColor: surfaces.appBg, minHeight: '100vh', fontFamily: typography.fontFamily.sans, color: colors.neutral[900] }}>
+    <div style={{ backgroundColor: surfaces.appBg, minHeight: '100dvh', fontFamily: typography.fontFamily.sans, color: colors.neutral[900] }}>
       {/* Toast Notification */}
       {copiedToken && (
         <div

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -18,16 +18,16 @@ export const Navbar: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileDialogRef = useRef<HTMLDialogElement>(null);
 
-  // Close mobile drawer on Escape key
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && mobileMenuOpen) {
-        setMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    const dialog = mobileDialogRef.current;
+    if (!dialog) return;
+    if (mobileMenuOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!mobileMenuOpen && dialog.open) {
+      dialog.close();
+    }
   }, [mobileMenuOpen]);
 
   const handleLogout = async () => {
@@ -308,19 +308,20 @@ export const Navbar: React.FC = () => {
       </div>
 
       {/* Mobile Menu Dropdown (Apple HIG / NN/g Standards) */}
-      {mobileMenuOpen && (
-        <div
-          className="cp-mobile-drawer"
-          id="cp-mobile-navigation"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigation Menu"
-          onClick={() => setMobileMenuOpen(false)}
-        >
-          <div
-            className="cp-mobile-drawer-content"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <dialog
+        ref={mobileDialogRef}
+        className="cp-mobile-drawer"
+        id="cp-mobile-navigation"
+        aria-label="Navigation Menu"
+        onClose={() => setMobileMenuOpen(false)}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            setMobileMenuOpen(false);
+          }
+        }}
+        {...({ closedby: 'any' } as Record<string, string>)}
+      >
+        <div className="cp-mobile-drawer-content">
             {/* User Identity Row */}
             {isAuthenticated && user && (
               <div
@@ -586,8 +587,7 @@ export const Navbar: React.FC = () => {
               )}
             </div>
           </div>
-        </div>
-      )}
+      </dialog>
     </header>
   );
 };
