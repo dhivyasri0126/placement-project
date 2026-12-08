@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/authContextStore';
 import { apiClient } from '../api/client';
 import { ResumeUpload } from '../components/ResumeUpload';
@@ -8,24 +9,40 @@ import {
   Download,
   CheckCircle2,
   AlertTriangle,
-  Lightbulb,
-  FolderGit2,
+  Sparkles,
   User,
   Mail,
   GraduationCap,
-  MapPin,
-  ChevronRight,
   X,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 
 interface LatestResume {
   id: number;
-  fileName: string;
-  fileSize: number;
-  extractedTextSnippet?: string;
+  originalFilename?: string;
+  fileName?: string;
+  fileSizeBytes?: number;
+  fileSize?: number;
+  extractedTextStatus?: string;
   analysisStatus?: string;
+  extractedTextSnippet?: string;
   createdAt?: string;
+}
+
+interface ResumeAnalysisData {
+  id: number;
+  resumeId: number;
+  overallScore: number | null;
+  skillsDetected: string[];
+  missingCriticalSkills: string[];
+  summary: string;
+  feedback: string[];
+  modelProvider?: string;
+  modelName?: string;
+  promptVersion?: string;
+  status: string;
+  updatedAt?: string;
 }
 
 interface StudentProfile {
@@ -34,18 +51,22 @@ interface StudentProfile {
   email: string;
   college?: string;
   department?: string;
+  graduationYear?: number;
   targetCompanyName?: string | null;
+  targetCompanyRoleName?: string | null;
 }
 
 export const ResumeAnalysisPage: React.FC = () => {
   const { user } = useAuth();
   const [resume, setResume] = useState<LatestResume | null>(null);
+  const [analysis, setAnalysis] = useState<ResumeAnalysisData | null>(null);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'extracted' | 'skills' | 'suggestions' | 'roles'>('extracted');
+  const [analyzing, setAnalyzing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const uploadDialogRef = useRef<HTMLDialogElement>(null);
-  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     const dialog = uploadDialogRef.current;
@@ -57,990 +78,575 @@ export const ResumeAnalysisPage: React.FC = () => {
     }
   }, [showUploadModal]);
 
-  const fetchResumeData = async () => {
-    setLoading(true);
-    try {
-      const [resRes, profRes] = await Promise.allSettled([
-        apiClient.get('/resumes/latest'),
-        apiClient.get('/students/me'),
-      ]);
+  const applyFetchedData = useCallback(async () => {
+    const [resRes, profRes] = await Promise.allSettled([
+      apiClient.get<LatestResume>('/resumes/latest'),
+      apiClient.get<StudentProfile>('/students/me'),
+    ]);
 
-      if (resRes.status === 'fulfilled') {
-        setResume(resRes.value.data);
+    let nextResume: LatestResume | null = null;
+    let nextAnalysis: ResumeAnalysisData | null = null;
+
+    if (resRes.status === 'fulfilled') {
+      nextResume = resRes.value.data;
+      if (nextResume.id) {
+        try {
+          const analysisRes = await apiClient.get<ResumeAnalysisData>(`/resumes/${nextResume.id}/analysis`);
+          nextAnalysis = analysisRes.data;
+        } catch {
+          nextAnalysis = null;
+        }
       }
-      if (profRes.status === 'fulfilled') {
-        setProfile(profRes.value.data);
-      }
-    } catch (err) {
-      console.error('Failed to load resume analysis', err);
-    } finally {
-      setLoading(false);
     }
-  };
 
-  useEffect(() => {
-    let ignore = false;
-    const load = async () => {
-      try {
-        const [resRes, profRes] = await Promise.allSettled([
-          apiClient.get('/resumes/latest'),
-          apiClient.get('/students/me'),
-        ]);
-
-        if (!ignore) {
-          if (resRes.status === 'fulfilled') {
-            setResume(resRes.value.data);
-          }
-          if (profRes.status === 'fulfilled') {
-            setProfile(profRes.value.data);
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load resume analysis', err);
-      } finally {
-        if (!ignore) {
-          setLoading(false);
-        }
-      }
-    };
-    load();
-    return () => {
-      ignore = true;
+    return {
+      profile: profRes.status === 'fulfilled' ? profRes.value.data : null,
+      resume: nextResume,
+      analysis: nextAnalysis,
     };
   }, []);
 
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await applyFetchedData();
+      if (data.profile) setProfile(data.profile);
+      setResume(data.resume);
+      setAnalysis(data.analysis);
+    } catch {
+      setErrorMsg('Failed to load resume data. Please check your connection and try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [applyFetchedData]);
+
+  useEffect(() => {
+    let ignore = false;
+    applyFetchedData()
+      .then((data) => {
+        if (!ignore) {
+          if (data.profile) setProfile(data.profile);
+          setResume(data.resume);
+          setAnalysis(data.analysis);
+        }
+      })
+      .catch(() => {
+        if (!ignore) {
+          setErrorMsg('Failed to load resume data. Please check your connection and try again.');
+        }
+      })
+      .finally(() => {
+        if (!ignore) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [applyFetchedData]);
+
+  const handleAnalyze = async () => {
+    if (!resume?.id) return;
+    setAnalyzing(true);
+    setErrorMsg(null);
+    try {
+      const response = await apiClient.post<ResumeAnalysisData>(`/resumes/${resume.id}/analyze`);
+      setAnalysis(response.data);
+      setResume((prev) => (prev ? { ...prev, analysisStatus: 'COMPLETED' } : prev));
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { detail?: string; message?: string } } })?.response?.data?.detail ||
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'AI analysis failed. Ensure the resume has extracted text and the AI provider is configured.';
+      setErrorMsg(detail);
+      setResume((prev) => (prev ? { ...prev, analysisStatus: 'FAILED' } : prev));
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
   const handleDownload = async () => {
     if (!resume?.id) return;
+    setDownloading(true);
+    setErrorMsg(null);
     try {
-      setDownloading(true);
       const response = await apiClient.get(`/resumes/${resume.id}/download`, {
         responseType: 'blob',
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', resume.fileName || 'resume.pdf');
+      link.setAttribute('download', resume.originalFilename || resume.fileName || 'resume.pdf');
       document.body.appendChild(link);
       link.click();
       link.parentNode?.removeChild(link);
-    } catch (e) {
-      console.error('Download failed', e);
-      alert('Could not download resume file.');
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setErrorMsg('Could not download resume file. Please try again.');
     } finally {
       setDownloading(false);
     }
   };
 
-  // Structured data matching the mockup source of truth
-  const extractedInfo = {
-    personal: {
-      name: profile?.name || user?.name || 'Dhivyasri M',
-      email: profile?.email || user?.email || 'dhivya@gmail.com',
-      education: profile?.department ? `${profile.department} (2027)` : 'B.E. CSE (2027)',
-      location: 'Coimbatore',
-    },
-    skills: [
-      'Java',
-      'Spring Boot',
-      'React',
-      'SQL',
-      'MongoDB',
-      'Git',
-      'HTML',
-      'CSS',
-      'DSA',
-      'Problem Solving',
-    ],
-    projects: [
-      {
-        title: 'HydroShield',
-        subtitle: 'IoT + AI environmental monitoring',
-        tags: ['IoT', 'Python', 'Sensors'],
-        desc: 'Real-time environmental monitoring platform deployed with distributed telemetry ingestion.',
-      },
-      {
-        title: 'Smart Parking System',
-        subtitle: 'YOLOv8 + Web Application',
-        tags: ['YOLOv8', 'Python', 'FastAPI', 'React'],
-        desc: 'Computer vision based space occupancy detection with real-time dashboard analytics.',
-      },
-      {
-        title: 'YumSpot',
-        subtitle: 'Restaurant Booking Platform',
-        tags: ['Spring Boot', 'React', 'PostgreSQL'],
-        desc: 'Full-stack table reservation system with automated SMS confirmations and waitlist queueing.',
-      },
-    ],
-  };
-
-  const suggestionsList = [
-    {
-      id: 1,
-      text: 'Add measurable achievements in projects',
-      detail: 'Quantify outcomes (e.g. "reduced latency by 35%", "handled 1,000+ daily events") instead of listing only duties.',
-      category: 'Impact',
-    },
-    {
-      id: 2,
-      text: 'Include relevant keywords for target roles',
-      detail: 'Target backend engineering requisitions like REST API design, microservices, and database indexing.',
-      category: 'Keywords',
-    },
-    {
-      id: 3,
-      text: 'Mention more technical skills (Docker, AWS)',
-      detail: 'Industry job profiles frequently require containerization and foundational cloud deployment knowledge.',
-      category: 'Skills',
-    },
-    {
-      id: 4,
-      text: 'Improve project descriptions with impact',
-      detail: 'Format project bullets using the STAR (Situation, Task, Action, Result) methodology.',
-      category: 'Structure',
-    },
-  ];
-
-  const matchedRoles = [
-    {
-      role: 'Backend Developer Intern',
-      company: 'Zoho',
-      matchScore: 88,
-      location: 'Chennai, India | Internship',
-      tags: ['Java', 'Spring Boot', 'SQL', 'Microservices'],
-    },
-    {
-      role: 'Software Engineer Intern',
-      company: 'Google',
-      matchScore: 85,
-      location: 'Bangalore, India | Internship',
-      tags: ['Java', 'Data Structures', 'System Design'],
-    },
-    {
-      role: 'SDE Intern',
-      company: 'Amazon',
-      matchScore: 82,
-      location: 'Bangalore, India | Internship',
-      tags: ['Java', 'DSA', 'Distributed Systems'],
-    },
-  ];
-
   if (loading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh', gap: '0.75rem', color: 'var(--color-neutral-600, #52525B)' }}>
-        <Loader2 size={24} style={{ animation: 'spin 1s linear infinite' }} />
+      <div
+        role="status"
+        style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          minHeight: '60vh',
+          gap: '0.75rem',
+          color: 'var(--color-neutral-600, #52525B)',
+        }}
+      >
+        <Loader2 size={22} className="animate-spin" aria-hidden="true" />
         <span>Loading resume analysis...</span>
       </div>
     );
   }
 
+  const displayFilename = resume?.originalFilename || resume?.fileName || 'Uploaded Resume';
+  const fileSizeBytes = resume?.fileSizeBytes ?? resume?.fileSize ?? 0;
+  const formattedSize = fileSizeBytes > 0 ? `${(fileSizeBytes / 1024).toFixed(1)} KB` : 'Size unavailable';
+
   return (
-    <div className="cp-container" style={{ margin: '1.5rem auto 3.5rem auto' }}>
-      {/* Top Breadcrumb & Page Header */}
-      <div
+    <div className="cp-container" style={{ margin: '1.5rem auto 3.5rem auto', maxWidth: '1100px' }}>
+      <header
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           justifyContent: 'space-between',
           alignItems: 'center',
-          flexWrap: 'wrap',
           gap: '1rem',
           marginBottom: '1.5rem',
         }}
       >
         <div>
-          <span style={{ fontSize: '0.8125rem', color: 'var(--color-neutral-500, #71717A)', fontWeight: 500 }}>
-            Placement Preparation • Step 02
-          </span>
-          <h1
-            style={{
-              fontSize: 'clamp(1.5rem, 3.5vw, 1.875rem)',
-              fontWeight: 700,
-              color: 'var(--color-neutral-900, #18181B)',
-              letterSpacing: '-0.02em',
-              margin: '0.25rem 0 0 0',
-            }}
-          >
+          <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-neutral-900, #18181B)', margin: 0 }}>
             Resume Analysis
           </h1>
+          <p style={{ fontSize: '0.875rem', color: 'var(--color-neutral-600, #52525B)', margin: '0.25rem 0 0 0' }}>
+            Upload your PDF resume, inspect extracted text, and run structured AI evaluation against your target role.
+          </p>
         </div>
 
-        {/* Top Header Actions */}
-        <div className="cp-btn-group-mobile-stack" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.625rem', flexWrap: 'wrap' }}>
           <button
+            type="button"
             onClick={() => setShowUploadModal(true)}
-            className="cp-btn-mobile-full"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              justifyContent: 'center',
               gap: '0.4rem',
-              padding: '0.45rem 0.9rem',
-              minHeight: '38px',
-              backgroundColor: 'var(--surface-main, #FFFFFF)',
-              color: 'var(--color-neutral-700, #3F3F46)',
+              padding: '0.5rem 0.875rem',
+              borderRadius: 'var(--radius-md, 6px)',
               border: '1px solid var(--surface-divider, #E5E7EB)',
-              borderRadius: 'var(--radius-md, 6px)',
-              fontWeight: 500,
-              fontSize: '0.8125rem',
-              cursor: 'pointer',
-              boxShadow: 'var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.05))',
-            }}
-          >
-            <Upload size={15} />
-            Re-upload
-          </button>
-
-          <button
-            onClick={handleDownload}
-            disabled={!resume || downloading}
-            className="cp-btn-mobile-full"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.4rem',
-              padding: '0.45rem 1rem',
-              minHeight: '38px',
-              backgroundColor: resume ? 'var(--color-primary-500, #2563EB)' : 'var(--color-neutral-300, #D4D4D8)',
-              color: '#FFFFFF',
-              border: 'none',
-              borderRadius: 'var(--radius-md, 6px)',
+              backgroundColor: 'var(--surface-card, #FFFFFF)',
+              color: 'var(--color-neutral-800, #27272A)',
+              fontSize: '0.875rem',
               fontWeight: 600,
-              fontSize: '0.8125rem',
-              cursor: resume && !downloading ? 'pointer' : 'not-allowed',
-              boxShadow: '0 1px 3px rgba(37, 99, 235, 0.2)',
+              cursor: 'pointer',
             }}
           >
-            <Download size={15} />
-            {downloading ? 'Downloading...' : 'Download Report'}
+            <Upload size={15} aria-hidden="true" />
+            {resume ? 'Upload New Version' : 'Upload Resume'}
           </button>
+
+          {resume && (
+            <button
+              type="button"
+              onClick={handleAnalyze}
+              disabled={analyzing || resume.extractedTextStatus !== 'COMPLETED'}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.5rem 1rem',
+                borderRadius: 'var(--radius-md, 6px)',
+                border: 'none',
+                backgroundColor: '#00B2DA',
+                color: '#FFFFFF',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                cursor: analyzing ? 'not-allowed' : 'pointer',
+                opacity: analyzing || resume.extractedTextStatus !== 'COMPLETED' ? 0.65 : 1,
+              }}
+            >
+              {analyzing ? <Loader2 size={15} aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />}
+              {analyzing ? 'Analyzing...' : analysis ? 'Re-run AI Analysis' : 'Run AI Analysis'}
+            </button>
+          )}
         </div>
-      </div>
+      </header>
 
-      {/* Re-upload Modal */}
-      <dialog
-        ref={uploadDialogRef}
-        className="cp-modal-dialog"
-        aria-labelledby="upload-modal-title"
-        onClose={() => setShowUploadModal(false)}
-        {...({ closedby: 'any' } as Record<string, string>)}
-      >
-        <button
-          type="button"
-          onClick={() => setShowUploadModal(false)}
-          aria-label="Close modal"
-          autoFocus
-          style={{
-            position: 'absolute',
-            top: '1rem',
-            right: '1rem',
-            background: 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-neutral-400, #A1A1AA)',
-            minWidth: '44px',
-            minHeight: '44px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <X size={20} />
-        </button>
-        <h2 id="upload-modal-title" style={{ fontSize: '1.25rem', fontWeight: 600, margin: '0 0 1rem 0' }}>
-          Upload New PDF Resume
-        </h2>
-        <ResumeUpload
-          onUploadSuccess={() => {
-            setShowUploadModal(false);
-            fetchResumeData();
-          }}
-        />
-      </dialog>
-
-      {loading && (
+      {errorMsg && (
         <div
-          role="status"
+          role="alert"
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             gap: '0.625rem',
-            padding: '0.625rem 1rem',
-            backgroundColor: 'var(--color-primary-50, #EEF4FF)',
-            border: '1px solid var(--color-primary-100, #D9E6FF)',
-            borderRadius: 'var(--radius-md, 6px)',
-            color: 'var(--color-primary-700, #1E40AF)',
-            fontSize: '0.8125rem',
-            fontWeight: 500,
-            marginBottom: '1.5rem',
+            padding: '0.875rem 1rem',
+            marginBottom: '1.25rem',
+            borderRadius: 'var(--radius-md, 8px)',
+            backgroundColor: '#FEF2F2',
+            border: '1px solid #FECACA',
+            color: '#991B1B',
+            fontSize: '0.875rem',
           }}
         >
-          <Loader2 size={16} className="animate-spin" />
-          <span>Synchronizing latest student resume records and evaluation benchmarks...</span>
+          <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '1px' }} aria-hidden="true" />
+          <span>{errorMsg}</span>
         </div>
       )}
 
-      {/* Top 2 Cards Row */}
-      <div className="cp-grid-2col" style={{ marginBottom: '1.5rem' }}>
-        {/* Card 1: Overall Resume Score */}
+      {!resume ? (
         <div
           style={{
             backgroundColor: 'var(--surface-card, #FFFFFF)',
-            borderRadius: 'var(--radius-xl, 12px)',
             border: '1px solid var(--surface-divider, #E5E7EB)',
-            padding: '1.25rem',
-            boxShadow: 'var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.05))',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
+            borderRadius: 'var(--radius-lg, 12px)',
+            padding: '2.5rem 1.5rem',
+            textAlign: 'center',
           }}
         >
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <h2 style={{ fontSize: '1.125rem', fontWeight: 600, margin: 0, color: 'var(--color-neutral-900, #18181B)' }}>
-                Overall Resume Score
-              </h2>
-              <span
-                style={{
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  backgroundColor: 'var(--color-success-50, #ECFDF5)',
-                  color: 'var(--color-success-700, #047857)',
-                  padding: '3px 8px',
-                  borderRadius: 'var(--radius-full, 999px)',
-                  border: '1px solid var(--color-success-100, #D1FAE5)',
-                }}
-              >
-                Benchmark Pass
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', marginBottom: '0.75rem' }}>
-              <span
-                style={{
-                  fontSize: 'clamp(1.75rem, 3.5vw, 2.25rem)',
-                  fontWeight: 800,
-                  color: 'var(--color-success-500, #10B981)',
-                  lineHeight: 1,
-                  letterSpacing: '-0.02em',
-                }}
-              >
-                82%
-              </span>
-              <span style={{ fontSize: '0.8125rem', color: 'var(--color-neutral-500, #71717A)', fontWeight: 500 }}>
-                / 100 ATS Readiness
-              </span>
-            </div>
-
-            {/* Semantic Progress Meter Bar */}
-            <div
-              style={{
-                width: '100%',
-                height: '8px',
-                backgroundColor: 'var(--color-neutral-100, #F4F4F5)',
-                borderRadius: '4px',
-                overflow: 'hidden',
-                marginBottom: '1rem',
-              }}
-            >
-              <div
-                style={{
-                  width: '82%',
-                  height: '100%',
-                  backgroundColor: 'var(--color-success-500, #10B981)',
-                  borderRadius: '4px',
-                }}
-              />
-            </div>
-
-            <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--color-neutral-600, #52525B)', lineHeight: 1.5 }}>
-              Good resume. A few targeted improvements will strengthen ATS matching and technical impact.
-            </p>
-          </div>
-
-          {/* Submetrics Breakdown */}
-          <div
+          <FileText size={36} color="#00B2DA" style={{ margin: '0 auto 0.75rem auto' }} aria-hidden="true" />
+          <h2 style={{ fontSize: '1.125rem', fontWeight: 700, margin: '0 0 0.5rem 0' }}>No resume uploaded yet</h2>
+          <p style={{ fontSize: '0.875rem', color: 'var(--color-neutral-600, #52525B)', margin: '0 0 1.25rem 0' }}>
+            Upload a PDF resume (max 5 MB) to extract text and generate an AI evaluation.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowUploadModal(true)}
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(80px, 1fr))',
-              gap: '0.5rem',
-              marginTop: '1.25rem',
-              paddingTop: '1rem',
-              borderTop: '1px solid var(--surface-divider, #E5E7EB)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              padding: '0.55rem 1.1rem',
+              borderRadius: 'var(--radius-md, 6px)',
+              border: 'none',
+              backgroundColor: '#00B2DA',
+              color: '#FFFFFF',
+              fontSize: '0.875rem',
+              fontWeight: 600,
+              cursor: 'pointer',
             }}
           >
-            <div>
-              <div style={{ fontSize: '0.6875rem', color: 'var(--color-neutral-500, #71717A)' }}>Format & ATS</div>
-              <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--color-neutral-900, #18181B)' }}>85%</div>
-            </div>
-            <div>
-              <div style={{ fontSize: '0.6875rem', color: 'var(--color-neutral-500, #71717A)' }}>Role Keywords</div>
-              <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--color-neutral-900, #18181B)' }}>80%</div>
-            </div>
-            <div>
-              <div style={{ fontSize: '0.6875rem', color: 'var(--color-neutral-500, #71717A)' }}>Project Depth</div>
-              <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--color-neutral-900, #18181B)' }}>82%</div>
-            </div>
-          </div>
+            <Upload size={16} aria-hidden="true" />
+            Upload PDF Resume
+          </button>
         </div>
-
-        {/* Card 2: Key Suggestions */}
-        <div
-          style={{
-            backgroundColor: 'var(--surface-card, #FFFFFF)',
-            borderRadius: 'var(--radius-xl, 12px)',
-            border: '1px solid var(--surface-divider, #E5E7EB)',
-            padding: '1.25rem',
-            boxShadow: 'var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.05))',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.25rem' }}>
-            <Lightbulb size={20} color="var(--color-warning-500, #F59E0B)" />
-            <h2 style={{ fontSize: '1.125rem', fontWeight: 600, margin: 0, color: 'var(--color-neutral-900, #18181B)' }}>
-              Suggestions
-            </h2>
-          </div>
-
-          <ul
+      ) : (
+        <div style={{ display: 'grid', gap: '1.25rem' }}>
+          {/* Observed File & Profile Summary */}
+          <section
+            aria-label="Observed Resume Metadata"
             style={{
-              margin: 0,
-              padding: 0,
-              listStyle: 'none',
+              backgroundColor: 'var(--surface-card, #FFFFFF)',
+              border: '1px solid var(--surface-divider, #E5E7EB)',
+              borderRadius: 'var(--radius-lg, 12px)',
+              padding: '1.25rem',
               display: 'flex',
-              flexDirection: 'column',
-              gap: '1rem',
-              flex: 1,
-            }}
-          >
-            {suggestionsList.map((sug) => (
-              <li
-                key={sug.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '0.75rem',
-                }}
-              >
-                <div
-                  style={{
-                    width: '8px',
-                    height: '8px',
-                    borderRadius: '50%',
-                    backgroundColor: '#EF4444',
-                    marginTop: '6px',
-                    flexShrink: 0,
-                  }}
-                />
-                <span
-                  style={{
-                    fontSize: '0.9375rem',
-                    color: 'var(--color-neutral-800, #27272A)',
-                    lineHeight: 1.45,
-                    fontWeight: 500,
-                  }}
-                >
-                  {sug.text}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          <div
-            style={{
-              marginTop: '1.25rem',
-              paddingTop: '1rem',
-              borderTop: '1px solid var(--surface-divider, #E5E7EB)',
-              display: 'flex',
+              flexWrap: 'wrap',
               justifyContent: 'space-between',
               alignItems: 'center',
+              gap: '1rem',
             }}
           >
-            <span style={{ fontSize: '0.8125rem', color: 'var(--color-neutral-500, #71717A)' }}>
-              Targeting: {profile?.targetCompanyName || 'Top Product Enterprises'}
-            </span>
-            <button
-              onClick={() => setActiveTab('suggestions')}
-              style={{
-                fontSize: '0.8125rem',
-                color: 'var(--color-primary-600, #1D4ED8)',
-                fontWeight: 600,
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-              }}
-            >
-              View detailed tips <ChevronRight size={14} />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Lower Section: Tab Navigation (Directly from Mockup Screen 3) */}
-      <div
-        style={{
-          backgroundColor: 'var(--surface-card, #FFFFFF)',
-          borderRadius: 'var(--radius-xl, 12px)',
-          border: '1px solid var(--surface-divider, #E5E7EB)',
-          boxShadow: 'var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.05))',
-          overflow: 'hidden',
-        }}
-      >
-        {/* Tab Headers with Mobile Smooth Horizontal Scroll */}
-        <div
-          role="tablist"
-          className="cp-tabs-scrollable"
-          style={{
-            borderBottom: '1px solid var(--surface-divider, #E5E7EB)',
-            backgroundColor: 'var(--surface-app-bg, #F8FAFC)',
-            padding: '0.5rem 1rem 0 1rem',
-          }}
-        >
-          {[
-            { id: 'extracted', label: 'Extracted Information' },
-            { id: 'skills', label: 'Skills Analysis' },
-            { id: 'suggestions', label: 'Suggestions' },
-            { id: 'roles', label: 'Matched Roles' },
-          ].map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveTab(tab.id as typeof activeTab)}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.875rem' }}>
+              <div
                 style={{
-                  padding: '0.5rem 1rem',
-                  minHeight: '38px',
-                  fontSize: '0.8125rem',
-                  fontWeight: isActive ? 600 : 500,
-                  color: isActive ? '#FFFFFF' : 'var(--color-neutral-600, #52525B)',
-                  backgroundColor: isActive ? 'var(--color-primary-500, #2563EB)' : 'transparent',
-                  border: 'none',
-                  borderRadius: 'var(--radius-md, 6px) var(--radius-md, 6px) 0 0',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease-in-out',
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
+                  width: '42px',
+                  height: '42px',
+                  borderRadius: 'var(--radius-md, 8px)',
+                  backgroundColor: '#E0F7FA',
+                  color: '#00838F',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Tab Content Body */}
-        <div style={{ padding: 'clamp(1rem, 3vw, 2rem)' }}>
-          {/* TAB 1: Extracted Information */}
-          {activeTab === 'extracted' && (
-            <div>
-              {resume && (
-                <div
-                  style={{
-                    backgroundColor: 'var(--color-primary-50, #EEF4FF)',
-                    border: '1px solid var(--color-primary-100, #D9E6FF)',
-                    borderRadius: 'var(--radius-md, 6px)',
-                    padding: '0.75rem 1rem',
-                    marginBottom: '1.75rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '0.5rem',
-                    fontSize: '0.8125rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-primary-700, #1E40AF)' }}>
-                    <FileText size={16} />
-                    <span>Parsed from file: <strong>{resume.fileName}</strong> ({(resume.fileSize / 1024).toFixed(1)} KB)</span>
-                  </div>
-                  <span style={{ color: 'var(--color-primary-600, #1D4ED8)', fontWeight: 500 }}>
-                    Status: Extracted & Verified
-                  </span>
+                <FileText size={20} aria-hidden="true" />
+              </div>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.95rem', color: 'var(--color-neutral-900, #18181B)' }}>
+                  {displayFilename}
                 </div>
+                <div style={{ fontSize: '0.8125rem', color: 'var(--color-neutral-600, #52525B)' }}>
+                  {formattedSize} • Text Extraction: <strong>{resume.extractedTextStatus || 'UNKNOWN'}</strong> • Analysis:{' '}
+                  <strong>{resume.analysisStatus || 'NOT_ANALYZED'}</strong>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.45rem 0.875rem',
+                borderRadius: 'var(--radius-md, 6px)',
+                border: '1px solid var(--surface-divider, #E5E7EB)',
+                backgroundColor: 'var(--surface-app-bg, #F8FAFC)',
+                color: 'var(--color-neutral-800, #27272A)',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                cursor: downloading ? 'not-allowed' : 'pointer',
+              }}
+            >
+              <Download size={14} aria-hidden="true" />
+              {downloading ? 'Downloading...' : 'Download PDF'}
+            </button>
+          </section>
+
+          {/* Student Context Card */}
+          <section
+            aria-label="Student Context"
+            style={{
+              backgroundColor: 'var(--surface-card, #FFFFFF)',
+              border: '1px solid var(--surface-divider, #E5E7EB)',
+              borderRadius: 'var(--radius-lg, 12px)',
+              padding: '1.25rem',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '1.5rem',
+              fontSize: '0.875rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <User size={15} color="#00B2DA" aria-hidden="true" />
+              <span>{profile?.name || user?.name || 'Student'}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Mail size={15} color="#00B2DA" aria-hidden="true" />
+              <span>{profile?.email || user?.email}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <GraduationCap size={15} color="#00B2DA" aria-hidden="true" />
+              <span>
+                {profile?.department || 'Department not set'}
+                {profile?.graduationYear ? ` (${profile.graduationYear})` : ''}
+              </span>
+            </div>
+            <div>
+              Target:{' '}
+              <strong>
+                {profile?.targetCompanyName
+                  ? `${profile.targetCompanyName}${profile.targetCompanyRoleName ? ` — ${profile.targetCompanyRoleName}` : ''}`
+                  : 'Not selected'}
+              </strong>{' '}
+              (<Link to="/profile">Edit</Link>)
+            </div>
+          </section>
+
+          {/* AI Evaluation Section */}
+          <section
+            aria-label="AI Resume Evaluation"
+            style={{
+              backgroundColor: 'var(--surface-card, #FFFFFF)',
+              border: '1px solid var(--surface-divider, #E5E7EB)',
+              borderRadius: 'var(--radius-lg, 12px)',
+              padding: '1.5rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <h2 style={{ fontSize: '1.125rem', fontWeight: 700, margin: 0 }}>AI-Generated Evaluation</h2>
+              {analysis?.modelProvider && (
+                <span style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)' }}>
+                  Source: {analysis.modelProvider} ({analysis.modelName}) • {analysis.promptVersion}
+                </span>
               )}
+            </div>
 
-              <div className="cp-grid-3col">
-                {/* Column 1: Personal Information */}
-                <div>
-                  <h3
+            {!analysis ? (
+              <div
+                style={{
+                  padding: '1.5rem',
+                  borderRadius: 'var(--radius-md, 8px)',
+                  backgroundColor: 'var(--surface-app-bg, #F8FAFC)',
+                  border: '1px dashed var(--surface-divider, #CBD5E1)',
+                  textAlign: 'center',
+                }}
+              >
+                <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.875rem', color: 'var(--color-neutral-700, #3F3F46)' }}>
+                  {resume.extractedTextStatus === 'FAILED'
+                    ? 'Text extraction failed for this PDF. Please upload a text-selectable PDF resume.'
+                    : 'Resume score and AI evaluation are not available yet. Run AI analysis to evaluate this resume.'}
+                </p>
+                {resume.extractedTextStatus === 'COMPLETED' && (
+                  <button
+                    type="button"
+                    onClick={handleAnalyze}
+                    disabled={analyzing}
                     style={{
-                      fontSize: '1rem',
-                      fontWeight: 600,
-                      color: 'var(--color-neutral-900, #18181B)',
-                      marginBottom: '1.25rem',
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '0.5rem',
+                      gap: '0.4rem',
+                      padding: '0.45rem 0.9rem',
+                      borderRadius: 'var(--radius-md, 6px)',
+                      border: 'none',
+                      backgroundColor: '#00B2DA',
+                      color: '#FFFFFF',
+                      fontSize: '0.875rem',
+                      fontWeight: 600,
+                      cursor: analyzing ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    <User size={18} color="var(--color-primary-500, #2563EB)" />
-                    Personal Information
-                  </h3>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    <div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)', marginBottom: '0.125rem' }}>Name</div>
-                      <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: 'var(--color-neutral-900, #18181B)' }}>
-                        {extractedInfo.personal.name}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)', marginBottom: '0.125rem' }}>Email</div>
-                      <div style={{ fontSize: '0.9375rem', color: 'var(--color-neutral-800, #27272A)', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                        <Mail size={14} color="var(--color-neutral-400, #A1A1AA)" />
-                        {extractedInfo.personal.email}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)', marginBottom: '0.125rem' }}>Education</div>
-                      <div style={{ fontSize: '0.9375rem', color: 'var(--color-neutral-800, #27272A)', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                        <GraduationCap size={14} color="var(--color-neutral-400, #A1A1AA)" />
-                        {extractedInfo.personal.education}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)', marginBottom: '0.125rem' }}>Location</div>
-                      <div style={{ fontSize: '0.9375rem', color: 'var(--color-neutral-800, #27272A)', display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-                        <MapPin size={14} color="var(--color-neutral-400, #A1A1AA)" />
-                        {extractedInfo.personal.location}
-                      </div>
+                    <RefreshCw size={14} aria-hidden="true" />
+                    {analyzing ? 'Analyzing...' : 'Run AI Analysis'}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+                  <div
+                    style={{
+                      padding: '0.875rem 1.25rem',
+                      borderRadius: 'var(--radius-md, 8px)',
+                      backgroundColor: '#E0F7FA',
+                      color: '#006064',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase' }}>Overall Score</div>
+                    <div style={{ fontSize: '1.75rem', fontWeight: 800 }}>
+                      {analysis.overallScore !== null ? `${analysis.overallScore}%` : 'Not available yet'}
                     </div>
                   </div>
+                  <p style={{ flex: 1, minWidth: '240px', margin: 0, fontSize: '0.9rem', lineHeight: 1.6, color: 'var(--color-neutral-700, #3F3F46)' }}>
+                    {analysis.summary}
+                  </p>
                 </div>
 
-                {/* Column 2: Skills */}
-                <div>
-                  <h3
-                    style={{
-                      fontSize: '1rem',
-                      fontWeight: 600,
-                      color: 'var(--color-neutral-900, #18181B)',
-                      marginBottom: '1.25rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.5rem',
-                    }}
-                  >
-                    <CheckCircle2 size={18} color="var(--color-success-500, #10B981)" />
-                    Skills
-                  </h3>
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                    {extractedInfo.skills.map((skill) => (
-                      <span
-                        key={skill}
-                        style={{
-                          fontSize: '0.8125rem',
-                          fontWeight: 500,
-                          backgroundColor: 'var(--color-neutral-100, #F4F4F5)',
-                          color: 'var(--color-neutral-800, #27272A)',
-                          border: '1px solid var(--surface-divider, #E5E7EB)',
-                          padding: '0.375rem 0.75rem',
-                          borderRadius: 'var(--radius-md, 6px)',
-                        }}
-                      >
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div style={{ marginTop: '1.5rem', padding: '1rem', backgroundColor: 'var(--surface-app-bg, #F8FAFC)', borderRadius: 'var(--radius-md, 6px)', border: '1px solid var(--surface-divider, #E5E7EB)' }}>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-neutral-700, #3F3F46)', marginBottom: '0.25rem' }}>
-                      Skill Extraction Provenance
-                    </div>
-                    <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)', lineHeight: 1.4 }}>
-                      Skills are identified directly from raw text without hallucinating unverified proficiencies.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Column 3: Projects */}
-                <div>
-                  <h3
-                    style={{
-                      fontSize: '1rem',
-                      fontWeight: 600,
-                      color: 'var(--color-neutral-900, #18181B)',
-                      marginBottom: '1.25rem',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.5rem',
-                    }}
-                  >
-                    <FolderGit2 size={18} color="var(--color-primary-500, #2563EB)" />
-                    Projects
-                  </h3>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    {extractedInfo.projects.map((proj) => (
-                      <div
-                        key={proj.title}
-                        style={{
-                          border: '1px solid var(--surface-divider, #E5E7EB)',
-                          borderRadius: 'var(--radius-md, 6px)',
-                          padding: '0.875rem',
-                          backgroundColor: 'var(--surface-main, #FFFFFF)',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                          <h4 style={{ fontSize: '0.9375rem', fontWeight: 600, margin: '0 0 0.125rem 0', color: 'var(--color-neutral-900, #18181B)' }}>
-                            {proj.title}
-                          </h4>
-                        </div>
-                        <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.8125rem', color: 'var(--color-neutral-600, #52525B)' }}>
-                          {proj.subtitle}
-                        </p>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
-                          {proj.tags.map((t) => (
-                            <span
-                              key={t}
-                              style={{
-                                fontSize: '0.6875rem',
-                                color: 'var(--color-primary-700, #1E40AF)',
-                                backgroundColor: 'var(--color-primary-50, #EEF4FF)',
-                                padding: '1px 6px',
-                                borderRadius: '4px',
-                              }}
-                            >
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: Skills Analysis */}
-          {activeTab === 'skills' && (
-            <div>
-              <h3 style={{ fontSize: '1.125rem', fontWeight: 600, margin: '0 0 1rem 0' }}>
-                Technical Competency Breakdown
-              </h3>
-              <p style={{ fontSize: '0.875rem', color: 'var(--color-neutral-600, #52525B)', marginBottom: '1.5rem' }}>
-                Comparing demonstrated skills against backend engineering & full-stack placement benchmarks.
-              </p>
-
-              <div className="cp-grid-2col">
-                {[
-                  { domain: 'Core Computer Science', score: 85, skills: ['DSA', 'Problem Solving', 'OOP Concepts'] },
-                  { domain: 'Backend Engineering', score: 80, skills: ['Java', 'Spring Boot', 'REST APIs', 'SQL'] },
-                  { domain: 'Frontend Development', score: 75, skills: ['React', 'HTML5', 'CSS3', 'JavaScript'] },
-                  { domain: 'Cloud & Infrastructure', score: 40, skills: ['Git (Foundational)', 'Missing: Docker, AWS, CI/CD'] },
-                ].map((item) => (
-                  <div
-                    key={item.domain}
-                    style={{
-                      border: '1px solid var(--surface-divider, #E5E7EB)',
-                      borderRadius: 'var(--radius-lg, 8px)',
-                      padding: '1.25rem',
-                      backgroundColor: 'var(--surface-app-bg, #F8FAFC)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <span style={{ fontWeight: 600, fontSize: '0.9375rem' }}>{item.domain}</span>
-                      <span style={{ fontWeight: 700, fontSize: '0.875rem', color: item.score >= 75 ? 'var(--color-success-600, #059669)' : 'var(--color-warning-600, #D97706)' }}>
-                        {item.score}%
-                      </span>
-                    </div>
-
-                    <div style={{ width: '100%', height: '6px', backgroundColor: 'var(--color-neutral-200, #E4E4E7)', borderRadius: '3px', overflow: 'hidden', marginBottom: '1rem' }}>
-                      <div
-                        style={{
-                          width: `${item.score}%`,
-                          height: '100%',
-                          backgroundColor: item.score >= 75 ? 'var(--color-success-500, #10B981)' : 'var(--color-warning-500, #F59E0B)',
-                          borderRadius: '3px',
-                        }}
-                      />
-                    </div>
-
-                    <ul style={{ margin: 0, paddingLeft: '1.125rem', fontSize: '0.8125rem', color: 'var(--color-neutral-600, #52525B)', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                      {item.skills.map((s) => (
-                        <li key={s}>{s}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: Suggestions */}
-          {activeTab === 'suggestions' && (
-            <div>
-              <h3 style={{ fontSize: '1.125rem', fontWeight: 600, margin: '0 0 1rem 0' }}>
-                Actionable Resume Improvements
-              </h3>
-              <p style={{ fontSize: '0.875rem', color: 'var(--color-neutral-600, #52525B)', marginBottom: '1.5rem' }}>
-                Concrete revisions that increase clarity, measurable impact, and ATS alignment.
-              </p>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {suggestionsList.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{
-                      border: '1px solid var(--surface-divider, #E5E7EB)',
-                      borderRadius: 'var(--radius-lg, 8px)',
-                      padding: '1.25rem',
-                      display: 'flex',
-                      gap: '1rem',
-                      alignItems: 'flex-start',
-                      backgroundColor: 'var(--surface-main, #FFFFFF)',
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: '32px',
-                        height: '32px',
-                        borderRadius: '50%',
-                        backgroundColor: 'var(--color-warning-50, #FFFBEB)',
-                        color: 'var(--color-warning-600, #D97706)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <AlertTriangle size={18} />
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-                        <h4 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--color-neutral-900, #18181B)' }}>
-                          {item.text}
-                        </h4>
-                        <span
-                          style={{
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            backgroundColor: 'var(--color-neutral-100, #F4F4F5)',
-                            padding: '1px 6px',
-                            borderRadius: '4px',
-                            color: 'var(--color-neutral-600, #52525B)',
-                          }}
-                        >
-                          {item.category}
-                        </span>
-                      </div>
-                      <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-neutral-600, #52525B)', lineHeight: 1.5 }}>
-                        {item.detail}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: Matched Roles */}
-          {activeTab === 'roles' && (
-            <div>
-              <h3 style={{ fontSize: '1.125rem', fontWeight: 600, margin: '0 0 1rem 0' }}>
-                Target Company & Role Alignment
-              </h3>
-              <p style={{ fontSize: '0.875rem', color: 'var(--color-neutral-600, #52525B)', marginBottom: '1.5rem' }}>
-                Alignment calculated by matching resume skills with verified industry hiring requirements.
-              </p>
-
-              <div className="cp-grid-3col">
-                {matchedRoles.map((role) => (
-                  <div
-                    key={role.company + role.role}
-                    style={{
-                      border: '1px solid var(--surface-divider, #E5E7EB)',
-                      borderRadius: 'var(--radius-xl, 12px)',
-                      padding: '1.5rem',
-                      backgroundColor: 'var(--surface-main, #FFFFFF)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
-                        <div>
-                          <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-primary-600, #1D4ED8)', textTransform: 'uppercase' }}>
-                            {role.company}
-                          </div>
-                          <h4 style={{ fontSize: '1.0625rem', fontWeight: 600, margin: '0.125rem 0' }}>{role.role}</h4>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #71717A)' }}>{role.location}</span>
-                        </div>
-
-                        <div
-                          style={{
-                            width: '48px',
-                            height: '48px',
-                            borderRadius: '50%',
-                            border: '3px solid var(--color-success-500, #10B981)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontWeight: 700,
-                            fontSize: '0.875rem',
-                            color: 'var(--color-success-600, #059669)',
-                          }}
-                        >
-                          {role.matchScore}%
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem', marginTop: '1rem' }}>
-                        {role.tags.map((t) => (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+                  <div style={{ padding: '1rem', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--surface-divider, #E5E7EB)' }}>
+                    <h3 style={{ fontSize: '0.875rem', fontWeight: 700, margin: '0 0 0.625rem 0', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" />
+                      Observed Skills ({analysis.skillsDetected.length})
+                    </h3>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      {analysis.skillsDetected.length > 0 ? (
+                        analysis.skillsDetected.map((skill) => (
                           <span
-                            key={t}
+                            key={skill}
                             style={{
                               fontSize: '0.75rem',
-                              backgroundColor: 'var(--color-neutral-100, #F4F4F5)',
-                              padding: '2px 8px',
-                              borderRadius: '4px',
-                              color: 'var(--color-neutral-700, #3F3F46)',
+                              padding: '0.2rem 0.55rem',
+                              borderRadius: '999px',
+                              backgroundColor: '#ECFDF5',
+                              color: '#065F46',
+                              fontWeight: 600,
                             }}
                           >
-                            {t}
+                            {skill}
                           </span>
-                        ))}
-                      </div>
+                        ))
+                      ) : (
+                        <span style={{ fontSize: '0.8125rem', color: 'var(--color-neutral-500, #71717A)' }}>None detected</span>
+                      )}
                     </div>
-
-                    <button
-                      style={{
-                        marginTop: '1.25rem',
-                        padding: '0.625rem 1rem',
-                        minHeight: '44px',
-                        backgroundColor: 'var(--color-primary-50, #EEF4FF)',
-                        color: 'var(--color-primary-700, #1E40AF)',
-                        border: '1px solid var(--color-primary-100, #D9E6FF)',
-                        borderRadius: 'var(--radius-md, 6px)',
-                        fontWeight: 600,
-                        fontSize: '0.8125rem',
-                        cursor: 'pointer',
-                        width: '100%',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      View Role Benchmark
-                    </button>
                   </div>
-                ))}
+
+                  <div style={{ padding: '1rem', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--surface-divider, #E5E7EB)' }}>
+                    <h3 style={{ fontSize: '0.875rem', fontWeight: 700, margin: '0 0 0.625rem 0', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <AlertTriangle size={15} color="#D97706" aria-hidden="true" />
+                      Missing Critical Skills ({analysis.missingCriticalSkills.length})
+                    </h3>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      {analysis.missingCriticalSkills.length > 0 ? (
+                        analysis.missingCriticalSkills.map((skill) => (
+                          <span
+                            key={skill}
+                            style={{
+                              fontSize: '0.75rem',
+                              padding: '0.2rem 0.55rem',
+                              borderRadius: '999px',
+                              backgroundColor: '#FFFBEB',
+                              color: '#92400E',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {skill}
+                          </span>
+                        ))
+                      ) : (
+                        <span style={{ fontSize: '0.8125rem', color: 'var(--color-neutral-500, #71717A)' }}>No critical gaps flagged</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ padding: '1rem', borderRadius: 'var(--radius-md, 8px)', border: '1px solid var(--surface-divider, #E5E7EB)' }}>
+                  <h3 style={{ fontSize: '0.875rem', fontWeight: 700, margin: '0 0 0.5rem 0' }}>Recommended Improvements</h3>
+                  <ul style={{ margin: 0, paddingLeft: '1.25rem', fontSize: '0.875rem', color: 'var(--color-neutral-700, #3F3F46)', lineHeight: 1.6 }}>
+                    {analysis.feedback.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
               </div>
-            </div>
+            )}
+          </section>
+
+          {/* Extracted Text Snippet */}
+          {resume.extractedTextSnippet && (
+            <section
+              aria-label="Extracted Text Preview"
+              style={{
+                backgroundColor: 'var(--surface-card, #FFFFFF)',
+                border: '1px solid var(--surface-divider, #E5E7EB)',
+                borderRadius: 'var(--radius-lg, 12px)',
+                padding: '1.25rem',
+              }}
+            >
+              <h2 style={{ fontSize: '0.95rem', fontWeight: 700, margin: '0 0 0.5rem 0' }}>
+                Observed Extracted Text Preview
+              </h2>
+              <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-neutral-600, #52525B)', whiteSpace: 'pre-wrap' }}>
+                {resume.extractedTextSnippet}
+              </p>
+            </section>
           )}
         </div>
-      </div>
+      )}
+
+      {/* Upload Modal */}
+      <dialog
+        ref={uploadDialogRef}
+        aria-label="Upload Resume PDF"
+        onClose={() => setShowUploadModal(false)}
+        style={{
+          border: 'none',
+          borderRadius: 'var(--radius-lg, 12px)',
+          padding: '1.5rem',
+          maxWidth: '520px',
+          width: '92%',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <h2 style={{ fontSize: '1.1rem', fontWeight: 700, margin: 0 }}>Upload PDF Resume</h2>
+          <button
+            type="button"
+            onClick={() => setShowUploadModal(false)}
+            aria-label="Close modal"
+            style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <ResumeUpload
+          onUploadSuccess={() => {
+            setShowUploadModal(false);
+            loadData();
+          }}
+        />
+      </dialog>
     </div>
   );
 };

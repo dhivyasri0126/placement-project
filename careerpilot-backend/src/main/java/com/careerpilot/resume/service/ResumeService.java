@@ -1,13 +1,21 @@
 package com.careerpilot.resume.service;
 
+import com.careerpilot.ai.dto.ResumeAnalysisAiResult;
+import com.careerpilot.ai.service.AiApplicationService;
 import com.careerpilot.auth.entity.User;
 import com.careerpilot.auth.repository.UserRepository;
+import com.careerpilot.company.entity.CompanyRoleSkillRequirement;
+import com.careerpilot.resume.dto.ResumeAnalysisDto;
 import com.careerpilot.resume.dto.ResumeDto;
 import com.careerpilot.resume.entity.Resume;
+import com.careerpilot.resume.entity.ResumeAnalysis;
+import com.careerpilot.resume.repository.ResumeAnalysisRepository;
 import com.careerpilot.resume.repository.ResumeRepository;
 import com.careerpilot.shared.exception.ResourceNotFoundException;
 import com.careerpilot.student.entity.Student;
 import com.careerpilot.student.repository.StudentRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
@@ -31,10 +39,13 @@ public class ResumeService {
     private static final byte[] PDF_MAGIC_BYTES = new byte[]{'%', 'P', 'D', 'F', '-'};
 
     private final ResumeRepository resumeRepository;
+    private final ResumeAnalysisRepository resumeAnalysisRepository;
     private final StudentRepository studentRepository;
     private final UserRepository userRepository;
     private final ObjectStoragePort objectStoragePort;
     private final PdfTextExtractorService pdfTextExtractorService;
+    private final AiApplicationService aiApplicationService;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     public record ResumeDownload(Resource resource, String originalFilename) {}
 
@@ -131,6 +142,105 @@ public class ResumeService {
         String objectKey = resume.getObjectKey();
         resumeRepository.delete(resume);
         objectStoragePort.deleteFile(objectKey);
+    }
+
+    @Transactional(noRollbackFor = RuntimeException.class)
+    public ResumeAnalysisDto analyzeResume(Long userId, Long resumeId) {
+        Resume resume = findOwnedResume(userId, resumeId);
+        if (!"COMPLETED".equals(resume.getExtractedTextStatus()) || resume.getExtractedText() == null || resume.getExtractedText().isBlank()) {
+            throw new IllegalArgumentException("Resume text extraction must be completed before running AI analysis");
+        }
+
+        Student student = resume.getStudent();
+        String targetCompany = student.getTargetCompany() != null ? student.getTargetCompany().getName() : null;
+        String targetRole = student.getTargetCompanyRole() != null ? student.getTargetCompanyRole().getName() : null;
+        String requiredSkills = student.getTargetCompanyRole() != null
+                ? student.getTargetCompanyRole().getSkillRequirements().stream()
+                .map(CompanyRoleSkillRequirement::getSkillName)
+                .collect(java.util.stream.Collectors.joining(", "))
+                : null;
+
+        resume.setAnalysisStatus("IN_PROGRESS");
+        resumeRepository.save(resume);
+
+        try {
+            ResumeAnalysisAiResult aiResult = aiApplicationService.analyzeResume(
+                    userId,
+                    resume.getExtractedText(),
+                    targetCompany,
+                    targetRole,
+                    requiredSkills
+            );
+
+            ResumeAnalysis analysis = resumeAnalysisRepository.findByResumeId(resume.getId())
+                    .orElseGet(() -> ResumeAnalysis.builder().resume(resume).build());
+
+            analysis.setOverallScore(aiResult.getOverallScore());
+            analysis.setSkillsDetected(writeJsonArray(aiResult.getSkillsDetected()));
+            analysis.setMissingCriticalSkills(writeJsonArray(aiResult.getMissingCriticalSkills()));
+            analysis.setSummary(aiResult.getSummary());
+            analysis.setFeedback(writeJsonArray(aiResult.getFeedback()));
+            analysis.setModelProvider(aiResult.getProvider());
+            analysis.setModelName(aiResult.getModel());
+            analysis.setPromptVersion(aiResult.getPromptVersion());
+            analysis.setStatus("COMPLETED");
+            analysis.setStructuredResult(aiResult.getRawStructuredJson());
+
+            ResumeAnalysis savedAnalysis = resumeAnalysisRepository.save(analysis);
+            resume.setAnalysisStatus("COMPLETED");
+            resumeRepository.save(resume);
+
+            return mapToAnalysisDto(savedAnalysis);
+        } catch (RuntimeException ex) {
+            resume.setAnalysisStatus("FAILED");
+            resumeRepository.save(resume);
+            throw ex;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public ResumeAnalysisDto getResumeAnalysis(Long userId, Long resumeId) {
+        Resume resume = findOwnedResume(userId, resumeId);
+        ResumeAnalysis analysis = resumeAnalysisRepository.findByResumeId(resume.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Resume analysis not found for resume: " + resumeId));
+        return mapToAnalysisDto(analysis);
+    }
+
+    private String writeJsonArray(List<String> items) {
+        try {
+            return objectMapper.writeValueAsString(items != null ? items : List.of());
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private List<String> readJsonArray(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception e) {
+            return List.of(json);
+        }
+    }
+
+    private ResumeAnalysisDto mapToAnalysisDto(ResumeAnalysis analysis) {
+        return ResumeAnalysisDto.builder()
+                .id(analysis.getId())
+                .resumeId(analysis.getResume().getId())
+                .overallScore(analysis.getOverallScore())
+                .skillsDetected(readJsonArray(analysis.getSkillsDetected()))
+                .missingCriticalSkills(readJsonArray(analysis.getMissingCriticalSkills()))
+                .summary(analysis.getSummary())
+                .feedback(readJsonArray(analysis.getFeedback()))
+                .modelProvider(analysis.getModelProvider())
+                .modelName(analysis.getModelName())
+                .promptVersion(analysis.getPromptVersion())
+                .status(analysis.getStatus())
+                .createdAt(analysis.getCreatedAt())
+                .updatedAt(analysis.getUpdatedAt())
+                .build();
     }
 
     private Resume findOwnedResume(Long userId, Long resumeId) {

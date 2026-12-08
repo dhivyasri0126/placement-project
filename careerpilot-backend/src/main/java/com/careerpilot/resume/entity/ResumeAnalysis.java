@@ -40,6 +40,22 @@ public class ResumeAnalysis {
     @Column(columnDefinition = "TEXT")
     private String feedback;
 
+    @Column(name = "model_provider", length = 50)
+    private String modelProvider;
+
+    @Column(name = "model_name", length = 100)
+    private String modelName;
+
+    @Column(name = "prompt_version", length = 50)
+    private String promptVersion;
+
+    @Column(nullable = false, length = 50)
+    @Builder.Default
+    private String status = "COMPLETED";
+
+    @Column(name = "structured_result", columnDefinition = "TEXT")
+    private String structuredResult;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

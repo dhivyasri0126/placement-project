@@ -2,6 +2,7 @@ package com.careerpilot.resume.controller;
 
 import com.careerpilot.auth.entity.User;
 import com.careerpilot.auth.repository.UserRepository;
+import com.careerpilot.resume.dto.ResumeAnalysisDto;
 import com.careerpilot.resume.dto.ResumeDto;
 import com.careerpilot.resume.service.ResumeService;
 import com.careerpilot.shared.exception.ResourceNotFoundException;
@@ -72,6 +73,24 @@ public class ResumeController {
         User user = getUserFromAuth(authentication);
         resumeService.deleteResume(user.getId(), id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{id}/analyze")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<ResumeAnalysisDto> analyzeResume(
+            Authentication authentication,
+            @PathVariable Long id) {
+        User user = getUserFromAuth(authentication);
+        return ResponseEntity.ok(resumeService.analyzeResume(user.getId(), id));
+    }
+
+    @GetMapping("/{id}/analysis")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ResponseEntity<ResumeAnalysisDto> getResumeAnalysis(
+            Authentication authentication,
+            @PathVariable Long id) {
+        User user = getUserFromAuth(authentication);
+        return ResponseEntity.ok(resumeService.getResumeAnalysis(user.getId(), id));
     }
 
     private User getUserFromAuth(Authentication authentication) {
