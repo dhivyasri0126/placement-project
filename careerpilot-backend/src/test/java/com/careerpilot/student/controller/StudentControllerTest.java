@@ -4,6 +4,7 @@ import com.careerpilot.auth.entity.User;
 import com.careerpilot.auth.repository.UserRepository;
 import com.careerpilot.student.dto.StudentProfileDto;
 import com.careerpilot.student.service.StudentService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +41,11 @@ class StudentControllerTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(studentController).build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test

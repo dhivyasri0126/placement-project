@@ -4,6 +4,7 @@ import com.careerpilot.auth.entity.User;
 import com.careerpilot.auth.repository.UserRepository;
 import com.careerpilot.resume.dto.ResumeDto;
 import com.careerpilot.resume.service.ResumeService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,6 +42,11 @@ class ResumeControllerTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(resumeController).build();
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test

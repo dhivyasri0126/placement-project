@@ -11,7 +11,7 @@ Living register for all items that affect SDD execution. Update immediately when
 | **BLK-001** | Technical / Test Env | ~~`CareerpilotBackendApplicationTests.contextLoads` fails on `./mvnw test`~~ | **RESOLVED (`BASE-001`):** Testcontainers PostgreSQL 16 configured; 11/11 tests pass | — | Done | — |
 | **BLK-002** | Security Bug | `AuthController.register` allows caller to pass any `role` (`STAFF`, `SUPER_ADMIN`) | Public registration privilege escalation risk | `AUTH-001`, `STF-001`, `ADM-001` | Engineer: force `STUDENT` on public `/register` | Any user can self-register as `SUPER_ADMIN` |
 | **BLK-003** | Architectural / Config | Primary/fallback AI provider & API key not selected/configured | `08-ai-spec.md` vs `MASTER_PROMPT.md` (`OpenAI/Gemini` vs `OpenRouter/Groq`) | `AI-001`, `AI-RES-001`, `GAP-001`, `LRN-001`, `INT-001` | User/Lead: resolve `DEC-002` + set key in `.env` | AI features cannot run live |
-| **BLK-004** | Technical / Contract | Global `@RestControllerAdvice` (`ProblemDetails`) missing | Controllers throw raw `IllegalArgumentException` / `SecurityException` → 500 | `FOUND-001`, all API tasks | Engineer: implement `GlobalExceptionHandler` | Frontend receives 500s instead of 400/403/404 |
+| **BLK-004** | Technical / Contract | ~~Global `@RestControllerAdvice` (`ProblemDetails`) missing~~ | **RESOLVED (`FOUND-001`, `FOUND-002`)** | — | Done | — |
 
 ---
 
@@ -55,14 +55,14 @@ Living register for all items that affect SDD execution. Update immediately when
 | `TD-001` | P0 | ~~Empty test `application.properties` breaks `contextLoads`~~ | **RESOLVED (`BASE-001`)** | `BASE-001` |
 | `TD-002` | P0 | Public `/register` allows self-assigning `STAFF`/`SUPER_ADMIN` role | `AuthService.java`, `RegisterRequest.java` | `AUTH-001` |
 | `TD-003` | P0 | Hardcoded fallback `JWT_SECRET` in `application.properties` | `careerpilot-backend/src/main/resources/application.properties` | `OPS-001` |
-| `TD-004` | P0 | Missing `@RestControllerAdvice` (`ProblemDetails`) handler | `com.careerpilot.shared.exception` | `FOUND-001` |
+| `TD-004` | P0 | ~~Missing `@RestControllerAdvice` (`ProblemDetails`) handler~~ | **RESOLVED (`FOUND-001`)** | `FOUND-001` |
 | `TD-005` | P1 | `AuthService.register` checks `existsByEmail` & authenticates with raw email while saving lowercased/trimmed email | `AuthService.java` | `AUTH-001` |
 | `TD-006` | P1 | `AuthService.refreshToken` omits permissions; `JwtTokenProvider.validateToken` skips `type == "refresh"` check | `AuthService.java`, `JwtTokenProvider.java` | `AUTH-002` |
 | `TD-007` | P1 | `ResumeAnalysisPage.tsx` uses hardcoded mocks, has dead loading block (L364–384), `alert()`, missing `URL.revokeObjectURL` | `careerpilot-frontend/src/pages/ResumeAnalysisPage.tsx` | `RES-002`, `AI-RES-002` |
 | `TD-008` | P1 | `UpdateProfileRequest` lacks Bean Validation; `StudentService` skips company-role ownership check | `UpdateProfileRequest.java`, `StudentService.java` | `PROF-001` |
 | `TD-009` | P1 | `CompanyService.getAllCompanies()` triggers N+1 queries and ignores `status="ACTIVE"` | `CompanyService.java` | `COMP-001` |
 | `TD-010` | P1 | `ResumeController.downloadResume` uses UUID `objectKey` in `Content-Disposition`; `checksum` is `null` | `ResumeController.java`, `ResumeService.java` | `RES-001` |
-| `TD-011` | P2 | 5 `oxlint` warnings in `AuthContext.tsx` | `careerpilot-frontend/src/context/AuthContext.tsx` | `BASE-002` |
+| `TD-011` | P2 | ~~5 `oxlint` warnings in `AuthContext.tsx`~~ | **RESOLVED (`BASE-002`)** | `BASE-002` |
 | `TD-012` | P2 | `ProtectedRoute` redirects to `/unauthorized`, which has no route | `careerpilot-frontend/src/App.tsx` | `FE-001` |
 | `TD-013` | P2 | `JwtAuthenticationFilter` queries `userRepository.findByEmail` on every request | `JwtAuthenticationFilter.java` | Post-MVP |
 | `TD-014` | P2 | `companySchema` is defined but unused | `careerpilot-frontend/src/validations/company.schema.ts` | `PROF-002` |

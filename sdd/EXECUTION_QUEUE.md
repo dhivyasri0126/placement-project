@@ -8,38 +8,36 @@
 
 | Order | Task ID | Phase | Priority | Summary | Unblocks |
 |---|---|---|---|---|---|
-| **1 (NOW)** | `BASE-002` | P0 | P1 | Fix 5 `oxlint` warnings in `AuthContext.tsx` | `FE-001`, `FE-002` |
-| **2** | `FOUND-001` | P1 | P0 | Global RFC 9457 `ProblemDetails` `@RestControllerAdvice` | `FOUND-002`, `AUTH-001`, `PROF-001`, `RES-001`, `AI-001` |
-| **3** | `FOUND-002` | P1 | P0 | Custom `AuthenticationEntryPoint` & `AccessDeniedHandler` | `AUTH-001`, `AUTH-002` |
-| **4** | `DB-002` | P2 | P0 | `V4` migration: seed `role_permissions` + sample `company_roles` & skills | `AUTH-001`, `PROF-001`, `COMP-001` |
-| **5** | `DB-003` | P2 | P0 | `V5` migration: `refresh_sessions` & `password_reset_tokens` | `AUTH-002`, `AUTH-004` |
-| **6** | `AUTH-001` | P3 | P0 | Lock `/register` to `STUDENT` + fix email casing bug | `STF-001`, `ADM-001` |
+| **1 (NOW)** | `DB-002` | P2 | P0 | `V4` migration: seed `role_permissions` + sample `company_roles` & skills | `AUTH-001`, `PROF-001`, `COMP-001` |
+| **2** | `DB-003` | P2 | P0 | `V5` migration: `refresh_sessions` & `password_reset_tokens` | `AUTH-002`, `AUTH-004` |
+| **3** | `AUTH-001` | P3 | P0 | Lock `/register` to `STUDENT` + fix email casing bug | `STF-001`, `ADM-001` |
+| **4** | `AUTH-002` | P3 | P0 | Server-side `refresh_sessions` rotation/revocation & token `type` check | `AUTH-003`, `SEC-001` |
+| **5** | `BASE-003` | P0 | P1 | Setup Vitest + React Testing Library for frontend | `FE-001`, `FE-002` |
+| **6** | `FOUND-003` | P1 | P1 | Implement `AuditLog` entity, repository & `AuditService` | `AI-001`, `STF-001`, `ADM-001` |
 
 ---
 
-## 2. NEXT TASK TO EXECUTE: `BASE-002`
+## 2. NEXT TASK TO EXECUTE: `DB-002`
 
 ### Task
-Fix the 5 `oxlint` warnings in `careerpilot-frontend/src/context/AuthContext.tsx` without changing auth behavior.
+Create Flyway migration `V4__seed_permissions_and_roles.sql` to populate `role_permissions` for `STUDENT`, `STAFF`, and `SUPER_ADMIN` and seed initial `company_roles` and `company_role_skill_requirements` for the seeded companies (`Google`, `Amazon`, `Microsoft`, `TCS`).
 
 ### Before Starting — Inspect
-- [careerpilot-frontend/src/context/AuthContext.tsx](../careerpilot-frontend/src/context/AuthContext.tsx)
-- [careerpilot-frontend/src/api/client.ts](../careerpilot-frontend/src/api/client.ts)
+- [V1__initial_schema.sql](../careerpilot-backend/src/main/resources/db/migration/V1__initial_schema.sql) (15 seeded `permissions` + 3 `roles`)
+- [V2__companies.sql](../careerpilot-backend/src/main/resources/db/migration/V2__companies.sql) (4 seeded `companies`)
+- [docs/06-security-spec.md](../docs/06-security-spec.md) (§17.2 RBAC permission matrix)
 
 ### Implementation Steps
-1. Document the prompt in `prompts/base-006-fix-oxlint-warnings.md` per [prompts/README.md](../prompts/README.md).
-2. Move `calculateRefreshDelay` and `useAuth` (or configure clean helper exports) to resolve `react(only-export-components)`.
-3. Restructure `scheduleSilentRefresh` / `handleAuthSuccess` so `handleAuthSuccess` is not referenced before initialization (`react(immutability)`, `preserve-manual-memoization`, `exhaustive-deps`).
-4. Verify `pnpm run lint` and `pnpm run build`.
+1. Document the prompt in `prompts/db-002-seed-permissions-and-roles.md`.
+2. Write `careerpilot-backend/src/main/resources/db/migration/V4__seed_permissions_and_roles.sql` using idempotent `INSERT ... ON CONFLICT DO NOTHING` / `SELECT` lookups by role/permission name.
+3. Add a Flyway/repository verification test confirming `role_permissions`, `company_roles`, and `company_role_skill_requirements` are populated.
 
 ### Validation Command
 ```bash
-cd careerpilot-frontend && pnpm run lint && pnpm run build
+cd careerpilot-backend && ./mvnw test
 ```
 
 ### Definition of Done
-- `pnpm run lint` exits with `0` errors and `0` warnings.
-- `pnpm run build` exits with `0`.
-- `BASE-002` marked `[VERIFIED]` in [sdd/MASTER_TRACKER.md](./MASTER_TRACKER.md).
-- `TD-011` closed in [sdd/DECISIONS_AND_BLOCKERS.md](./DECISIONS_AND_BLOCKERS.md).
-- Queue advanced to **`FOUND-001`**.
+- `./mvnw test` exits with `0` (Flyway `V1`–`V4` + `ddl-auto=validate` pass on PostgreSQL 16).
+- `DB-002` marked `[VERIFIED]` in [sdd/MASTER_TRACKER.md](./MASTER_TRACKER.md).
+- Queue advanced to **`DB-003`**.
